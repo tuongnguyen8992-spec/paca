@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+# Single-container Paca for a Render trial: gateway + web + API + realtime + Valkey.
+# Not included: agent-runner (it needs a Docker socket, which Render does not offer)
+# and object storage (use Cloudflare R2, see deploy/render/README.md).
+
+FROM golang:1.26-alpine AS api
+WORKDIR /build
+COPY services/api/go.mod services/api/go.sum ./
+RUN go mod download
+COPY services/api/ ./
+RUN CGO_ENABLED=0 go build -p=2 -ldflags="-s -w" -o /out/api ./cmd/api
+
+FROM oven/bun:1-alpine AS web
+WORKDIR /build
+COPY apps/web/package.json apps/web/bun.lock* ./
+RUN bun install --frozen-lockfile
+COPY apps/web/ ./
+RUN bun run build
+
+FROM oven/bun:1-alpine AS realtime
+WORKDIR /app
+COPY services/realtime/package.json services/realtime/bun.lock ./
+RUN bun install --frozen-lockfile --production
+COPY services/realtime/src/ src/
+
+FROM oven/bun:1-alpine
+RUN apk add --no-cache bash ca-certificates tzdata su-exec tini valkey caddy postgresql17-client \
+    && addgroup -S app && adduser -S app -G app
+ENV PACA_VERSION=v0.23.0 ENV=production
+COPY --from=api /out/api /app/api
+COPY --from=web /build/dist /srv
+COPY --from=realtime /app /realtime
+COPY apps/web/Caddyfile /etc/caddy/web.Caddyfile
+COPY deploy/caddy/Caddyfile /etc/caddy/gateway.Caddyfile
+COPY deploy/render/start.sh /usr/local/bin/start.sh
+RUN chmod +x /usr/local/bin/start.sh \
+    && printf '{\n\tadmin off\n}\nimport /etc/caddy/gateway.Caddyfile\nimport /etc/caddy/web.Caddyfile\n' > /etc/caddy/Caddyfile
+EXPOSE 10000
+ENTRYPOINT ["/sbin/tini", "-g", "--", "/usr/local/bin/start.sh"]

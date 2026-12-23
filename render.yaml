@@ -1,0 +1,29 @@
+# Render Blueprint for a Paca trial. See deploy/render/README.md.
+services:
+  - type: web
+    name: paca
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    plan: free # 512 MB, sleeps after 15 idle minutes
+    region: singapore # same region as kaneo-db
+    branch: deploy/render
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/healthz
+    envVars:
+      # Shares the kaneo-db server (one free Postgres per workspace) but uses
+      # its own database, so Kaneo's tables are never touched.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kaneo-db
+          property: connectionString
+      - key: PACA_DB_NAME
+        value: paca
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENCRYPTION_SEED
+        generateValue: true
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD # read it in the service's Environment page
+        generateValue: true
